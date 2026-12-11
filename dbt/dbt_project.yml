@@ -1,0 +1,28 @@
+name: product_decision_ds
+version: '1.0.0'
+config-version: 2
+
+profile: product_decision_ds
+
+model-paths: ["models"]
+
+vars:
+  # Date window for GA4 table suffix filtering (YYYYMMDD)
+  ga4_start_date: '20201101'
+  ga4_end_date: '20210131'
+
+  # Minimum session count required for a segment slice to appear in the mart
+  min_segment_sessions: 50
+
+  # Core event names used in session funnel & friction flags
+  funnel_events:
+    - first_visit
+    - page_view
+    - view_item
+    - view_cart
+    - add_to_cart
+    - remove_from_cart
+    - begin_checkout
+    - add_shipping_info
+    - add_payment_info
+    - purchase

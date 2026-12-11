@@ -1,0 +1,243 @@
+version: 2
+
+models:
+  - name: stg_events
+    description: "Cleaned event-level GA4 rows with unnested session and page attributes."
+    
+    columns:
+      - name: event_name
+        data_tests:
+          - not_null
+      - name: user_pseudo_id
+        data_tests:
+          - not_null
+      - name: purchase_revenue_usd
+        data_tests:
+          - not_null
+
+  - name: int_sessions
+    description: "Session-grain funnel and drop-off indicators keyed by user_pseudo_id + ga_session_id."
+    columns:
+      - name: session_key
+        data_tests:
+          - unique
+          - not_null
+      - name: session_date
+        data_tests:
+          - not_null
+      - name: reached_purchase
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: dropped_in_checkout
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+      - name: session_revenue_usd
+        data_tests:
+          - not_null
+
+  - name: product_friction_segments
+    description: "Segment-level funnel conversion, drop-off, and revenue metrics for decision prioritization."
+    columns:
+      - name: visitor_type
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['New', 'Returning']
+      - name: sessions
+        data_tests:
+          - not_null
+      - name: revenue_per_session_usd
+        data_tests:
+          - not_null
+      - name: checkout_abandon_rate
+        data_tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 1
+              config:
+                severity: warn
+
+  - name: shipping_payment_sessions
+    description: >
+      Session-level diagnostic mart of all checkout sessions that reached
+      add_shipping_info, capturing behavioral, basket, retry, and detour signals
+      between shipping_info and payment_info.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - user_pseudo_id
+              - ga_session_id
+    columns:
+      #- name: user_pseudo_id
+       # description: Pseudonymous GA4 user identifier.
+        #data_tests:
+         # - not_null
+
+      - name: ga_session_id
+        description: GA4 session identifier within user_pseudo_id.
+        data_tests:
+          - not_null
+
+      - name: device_category
+        description: Device type (desktop, mobile, tablet).
+        data_tests:
+          - not_null
+
+      - name: visitor_type
+        description: Session visitor classification (New vs. Returning).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['New', 'Returning']
+
+      - name: shipping_event_count
+        description: Count of add_shipping_info events fired in the session.
+        data_tests:
+          - not_null
+
+      - name: had_shipping_retry
+        description: Binary flag (1 if shipping_event_count > 1, else 0).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+
+      - name: removed_items_after_shipping
+        description: Binary flag (1 if remove_from_cart occurred after first add_shipping_info).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+
+      - name: returned_to_cart_or_item_after_shipping
+        description: Binary flag (1 if view_cart or view_item occurred after first add_shipping_info).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+
+      - name: reached_payment_info
+        description: Binary flag (1 if the session progressed to add_payment_info).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+
+      - name: reached_purchase
+        description: Binary flag (1 if the session completed purchase).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+
+      - name: dropped_ship_to_payment
+        description: Binary outcome flag (1 if reached_payment_info = 0, else 0).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+
+  - name: payment_purchase_sessions
+    description: >
+      Session-level diagnostic mart of all checkout sessions that reached
+      add_payment_info, capturing payment retries, promo usage, cart backtracking,
+      and post-payment drop-offs.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - user_pseudo_id
+              - ga_session_id
+    columns:
+      - name: user_pseudo_id
+        description: Pseudonymous GA4 user identifier.
+        data_tests:
+          - not_null
+
+      - name: ga_session_id
+        description: GA4 session identifier within user_pseudo_id.
+        data_tests:
+          - not_null
+
+      - name: device_category
+        description: Device type (desktop, mobile, tablet).
+        data_tests:
+          - not_null
+
+      - name: visitor_type
+        description: Session visitor classification (New vs. Returning).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['New', 'Returning']
+
+      - name: payment_event_count
+        description: Count of add_payment_info events fired in the session.
+        data_tests:
+          - not_null
+
+      - name: had_payment_retry
+        description: Binary flag (1 if payment_event_count > 1, else 0).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+
+      - name: used_or_viewed_promo
+        description: Binary flag (1 if promo interaction or coupon code was detected).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+
+      - name: removed_items_after_payment
+        description: Binary flag (1 if remove_from_cart occurred after first add_payment_info).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+
+      - name: returned_to_cart_after_payment
+        description: Binary flag (1 if view_cart occurred after first add_payment_info).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+
+      - name: reached_purchase
+        description: Binary flag (1 if the session completed purchase).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+
+      - name: dropped_pay_to_purchase
+        description: Binary outcome flag (1 if reached_purchase = 0, else 0).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
