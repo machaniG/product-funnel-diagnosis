@@ -6,7 +6,7 @@ This analysis addresses a core product analytics question: **With capacity for \
 
 Using session-level events data from the GA4 e-commerce dataset, I mapped step-by-step funnel conversion, tested candidate root-cause hypotheses with proportion tests and multiple-testing corrections, and audited raw event timelines. Uncovering automated (non-human) traffic in checkout changed the roadmap: **filtering bot traffic cut the apparent New-visitor shipping drop-off by 57%** and shifted the primary revenue opportunity from the shipping step to the **payment → purchase** leg (\~\$39k–\$49k).
 
-To quantify trade-offs under uncertainty, I built a **Monte Carlo decision and sensitivity model (`decision_model.py`)** incorporating statistical power, 14-day recovery discounts, evidence probabilities, and dev-week budget constraints. The model confirms that **targeting the `payment_info` → `purchase` leg (`P`) dominates across 100% of the break-even sensitivity grid**, while exposing that current telemetry lacks payment-method values, gateway error codes, and a split between payment entry and order review—gating exact UI feature selection on capturing those diagnostic signals first.
+To quantify trade-offs under uncertainty, I built a **Monte Carlo decision and sensitivity model (`D_sensitivity_model.py`)** incorporating statistical power, 14-day recovery discounts, evidence probabilities, and dev-week budget constraints. The model confirms that **targeting the `payment_info` → `purchase` leg (`P`) dominates across 100% of the break-even sensitivity grid**, while exposing that current telemetry lacks payment-method values, gateway error codes, and a split between payment entry and order review—gating exact UI feature selection on capturing those diagnostic signals first.
 
 ---
 
@@ -47,7 +47,7 @@ This analysis answers three operational questions:
 * **Data Modeling (dbt + BigQuery):**
   * **Aggregate Friction Mart (`mart_product__friction_segments`):** Funnel counts, drop-off rates, and revenue per session sliced by device, operating system, traffic medium, and visitor type.
   * **Session-Level Diagnostic Marts (`mart_checkout__shipping_to_payment_sessions` & `mart_checkout__payment_to_purchase_sessions`):** Granular session tables capturing step timestamps, dwell time, repeat event counts, cart removals, promo usage, and post-abandonment recovery windows.
-* **Statistical & Decision Modeling (`decision_model.py`):**
+* **Statistical & Decision Modeling (`D_sensitivity_model.py`):**
   * Two-proportion and chi-square hypothesis tests with 95% confidence intervals, Holm and Benjamini–Hochberg multiple-testing corrections across 15 browser/OS cells, 14-day recovery tracking, and rule-based bot flagging.
   * 20,000-draw Monte Carlo decision model scoring candidates on gross revenue lift (net of recovery discount), 56-day A/B test statistical power, probability the lever works (`p_real`), and dev-week budget feasibility, paired with tornado, Spearman rank-correlation, and break-even sensitivity checks.
 
