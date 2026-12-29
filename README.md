@@ -86,7 +86,9 @@ The payment fix leads on traffic (96% test power in 8 weeks) and on value per de
 | 2. Funnel and journey | Where do users fall out? | New visitors lose most ground before the info page (27% reach it vs 45% of returning); the stalls are real shoppers who rarely return (4.7% of new visitors reach the info page within 24 hours). |
 | 3. Return and behavior | Who comes back, and what do buyers do? | About 4% of new users return the following week; about half of new buyers purchase in their first session; reaching the basket on a first visit goes with a 4.6% chance of buying later vs 0.5%. |
 
-Screenshots: `assets/page1.png`, `page2.png`, `page3.png` [add]
+![Screenshots](assets/page1.png)
+![Screenshots](assets/page2.png) 
+![Screenshots](assets/page3.png)
 
 
 
