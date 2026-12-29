@@ -48,4 +48,4 @@ Users fall out mostly before the info page. Of visitors who view the basket, 12%
 
 ---
 
-[Product Health Dasboard](https://datastudio.google.com/s/sNb7TNUgTTk)
+[Looker Studio link](https://datastudio.google.com/s/sNb7TNUgTTk)
