@@ -1,4 +1,5 @@
 # Product Diagnostic, Monitoring and Follow-up 
+
 ## Business Context
 
 The product manager wanted a monitoring view she would open every week and immediately answer the key questions:
@@ -49,3 +50,12 @@ Users fall out mostly before the info page. Of visitors who view the basket, 12%
 ---
 
 [Looker Studio link](https://datastudio.google.com/s/sNb7TNUgTTk)
+
+---
+
+## Part 2: 
+
+This section answers: A growth team can run about two experiments next quarter. Where do high-intent shoppers fall 
+out of checkout, which two fixes should be tested first, and what is each worth? 
+
+[Part 2 link](https://github.com/machaniG/product-funnel-diagnosis) 
