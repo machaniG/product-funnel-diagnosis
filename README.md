@@ -1,161 +1,152 @@
-# Checkout Funnel Diagnostic, Data Hygiene & Pre-Experimentation Decision Model
+# Checkout and Engagement Analysis: dbt Models, Dashboards and a Decision Model for the Product Roadmap
 
-## Overview
+> A third of my headline problem was a data artifact. Owning the pipeline from raw events to the decision is what caught it.
 
-This analysis addresses a core product analytics question: **With capacity for \~2 experiments (6 dev-weeks) next quarter, where is checkout actually leaking revenue, what can historical data prove about why, and what should product and engineering do next?**
+**Case study:** [link] · **Dashboards:** [[Looker Studio link](https://datastudio.google.com/s/sNb7TNUgTTk)] · **dbt docs:** [link, add after publishing] · **Data:** `bigquery-public-data.ga4_obfuscated_sample_ecommerce` (Google Merchandise Store, Nov 1, 2020 to Jan 31, 2021)
 
-Using session-level events data from the GA4 e-commerce dataset, I mapped step-by-step funnel conversion, tested candidate root-cause hypotheses with proportion tests and multiple-testing corrections, and audited raw event timelines. Uncovering automated (non-human) traffic in checkout changed the roadmap: **filtering bot traffic cut the apparent New-visitor shipping drop-off by 57%** and shifted the primary revenue opportunity from the shipping step to the **payment → purchase** leg (\~\$39k–\$49k).
-
-To quantify trade-offs under uncertainty, I built a **Monte Carlo decision and sensitivity model (`D_sensitivity_model.py`)** incorporating statistical power, 14-day recovery discounts, evidence probabilities, and dev-week budget constraints. The model confirms that **targeting the `payment_info` → `purchase` leg (`P`) dominates across 100% of the break-even sensitivity grid**, while exposing that current telemetry lacks payment-method values, gateway error codes, and a split between payment entry and order review—gating exact UI feature selection on capturing those diagnostic signals first.
+**Tools:** BigQuery, dbt, SQL, Python (pandas, scipy, numpy, matplotlib), Looker Studio
 
 ---
 
-## Objective
+## The business problem
 
-Identify the primary source of checkout abandonment, validate root causes using historical behavioral data, establish clean baseline reporting, and quantify expected value and sensitivity across candidate checkout interventions.
+A store with heavy traffic (about 358k sessions and 268k users in three months, once automated traffic is removed) converts only about 1.35% of sessions. Most visitors are new and visit once, so the money is lost in the first visit and especially among people who reach the basket and show intent to buy. The growth team can run about two experiments next quarter (about 6 dev-weeks). They need to know where those shoppers drop out, whether the numbers can be trusted, and which fixes to test first.
+
+## The answer in four lines
+
+1. **Clean the data first.** About 33% of new-visitor sessions at the checkout info step were automated. Removing them cut the apparent new-vs-returning gap at that step by 57% (from 38 to 16 points).
+2. **The leak is before and inside checkout, not in device or region.** Of visitors who view the basket, 12% of new and 27% of returning visitors buy. About 62% of that gap opens between the basket and the info page, 28% between info and payment, and 9% at payment.
+3. **Largest measured prize:** the payment to purchase leg (about $39k to $49k per quarter at sample traffic), unaffected by bots and shared by both visitor types.
+4. **Roadmap:** filter automated traffic now, instrument the payment leg, fix or test it first, and test guest checkout or deferred sign-in second if capacity allows. Deprioritize the info-form redesign and the mobile layout.
+
+
+## My Approach: Monitor, Diagnose, Decide, Measure
+
+I treated the project as one loop, from watching the data to checking whether a fix worked:
+
+| Stage | Question | Where it lives |
+|---|---|---|
+| Monitor | Is the product healthy, where do users fall out, who comes back? | Three Looker Studio dashboards |
+| Diagnose | Which hypotheses survive, and is the data clean? | Hypothesis tests and the automated-traffic audit |
+| Decide | Which fixes, in what order, under a dev-week budget? | Monte Carlo decision model and action plan |
+| Measure | Did the fix work, and did it hurt anything? | Dashboards again, as guardrails (order value, repeat purchase, step timing) |
+
+```mermaid
+flowchart LR
+  A[GA4 events<br/>BigQuery] --> B[dbt staging]
+  B --> C[Bot-flag model<br/>one definition of automated traffic]
+  C --> D[Marts: sessions, funnel, cohorts, friction segments]
+  D --> E[Dashboards: monitor]
+  D --> F[Hypothesis tests: diagnose]
+  D --> G[Monte Carlo model: decide]
+  G --> H[Roadmap and experiment design]
+  H -. guardrails .-> E
+```
+
 
 ---
 
-## Business Context & Decisions Supported
+## Part 1: Decision Analysis
 
-The Product & Growth team wants to lift checkout conversion and revenue per session without hurting average order value (AOV), checkout latency, or repeat purchase behavior. Because users who enter checkout already demonstrate high purchase intent, every preventable drop-off represents direct revenue leakage.
+**Question.** With capacity for about two experiments, where is checkout leaking revenue, what can historical data prove about why, and what should product and engineering do next?
 
-This analysis answers three operational questions:
+**Data and models.** Unit of analysis is a session (`user_pseudo_id` + `ga_session_id`); New means `ga_session_number = 1`. dbt marts: `mart_product__friction_segments` (funnel counts and rates by device, OS, medium and visitor type), plus `mart_checkout__shipping_to_payment_sessions` and `mart_checkout__payment_to_purchase_sessions` (step timestamps, dwell time, repeat events, promo usage and recovery windows).
 
-1. **Where is real human friction concentrated?** Which checkout step and visitor segment represent the largest true revenue opportunity once data artifacts are removed?
-2. **Which hypotheses are supported vs. refuted by historical data?** What can we rule out immediately, and where do telemetry blind spots prevent observational diagnosis?
-3. **What is the immediate action plan?** How should engineering sequence immediate data hygiene, diagnostic instrumentation, and A/B testing under a 6 dev-week budget?
+| Funnel leg or check | Result | Conclusion |
+|---|---|---|
+| `begin_checkout` to `shipping_info` | Near-zero drop-off | Entry gate is not blocking shoppers |
+| `shipping_info` to `payment_info` | 56.2% raw drop for New vs 19.2% for Returning; 32.8% of New checkout traffic (1,962 sessions) is non-human | Distorted by automated traffic; clean New conversion is 65.3% (was 43.9%) |
+| `payment_info` to `purchase` | 26.9% drop for Returning, 32.0% for New; untouched by bots | Primary human bottleneck |
+| Promo-code hunting | Purchasers used promos far more than drop-offs (60.2% vs 10.4% New) | Refuted |
+| Post-abandonment return | 24.2% of Returning and 14.8% of New payment abandoners buy within 14 days | High buyer intent |
 
----
+**Hypotheses tested.** Device or mobile layout, international shipping and browser differences were tested with two-proportion and chi-square tests, confidence intervals, and Holm and Benjamini-Hochberg correction. Device and region show no evidence of an effect. One cell (new visitors on Windows and Chrome at payment: 38.0% drop vs 28.0%, n = 284) survives correction (adjusted p = 0.005) and is the one browser-specific lead. Shipping cost and payment method cannot be tested because those fields are empty in the dataset.
 
-## Executive Summary of Findings
+**The automated-traffic finding.** Sampling raw event timelines exposed identical page sequences under different user IDs (including a 115-page category crawl) and metronomic pacing of about 9 seconds per page. A rule-based flag (the same page sequence of 8 or more pages shared by 2 or more users, or 20 or more page views at near-constant pace) isolated 1,962 of 5,974 new-visitor checkout sessions. Flagged sessions almost never reached payment; the 17 flagged returning sessions converted normally, which suggests the rule is specific.
 
-| Funnel Leg / Diagnostic Check | Key Empirical Result | Diagnostic Conclusion |
-| :--- | :--- | :--- |
-| **`begin_checkout` → `shipping_info`** | Near-zero drop-off across all segments. | Entry gate is not blocking shoppers. |
-| **`shipping_info` → `payment_info`** | `56.2%` raw drop for `New` (`3,209` lost) vs. `19.2%` for `Returning` (`983` lost); **32.8% of `New` checkout traffic (`1,962` sessions) is non-human**. | **Distorted by automated bot traffic.** Filtering bots raises `New` conversion from `43.9%` to `65.3%`, cutting the gap vs. `Returning` (`81.6%`) by **57%**. |
-| **`payment_info` → `purchase`** | `26.9%` drop for `Returning` (`1,111` lost) and `32.0%` for `New` (`799` lost); completely unaffected by bots; **\~\$39k–\$49k** recoverable value. | **Primary human bottleneck** impacting both segments and #1 candidate in Monte Carlo modeling (`$19.9k` expected decision value/quarter). |
-| **Promo-Code Hunting Hypothesis** | Purchasers applied promos far more often (`60.2%` New / `58.8%` Returning) than drop-offs (`10.4%` / `8.0%`); `0.0%` back-to-cart rate. | **Refuted**—shoppers are not abandoning to hunt for coupon codes. |
-| **Post-Abandonment Return Behavior** | `24.2%` of `Returning` (`$27,464`) and `14.8%` of `New` (`$9,717`) payment abandoners return and purchase within 14 days (>53% within 24 hours). | **High buyer intent**—confirms shoppers want to complete their purchase when friction is removed. |
+**Monte Carlo prioritization** (20,000 draws, 8-week maximum test, 6 dev-week budget). A fix creates value only if the lever works and the test can detect it. Current run with five candidates:
 
----
+| Candidate | Chance it works | Mean value per quarter | Best single fix in |
+|---|---|---|---|
+| Payment-leg improvement | 65% | about $19.8k | about 59% of scenarios |
+| Guest checkout or deferred sign-in | 50% | about $9.9k | about 24% |
+| Returning-visitor express checkout | 40% | about $3.8k | about 9% |
+| New-visitor info-form fix | 60% | about $1.7k | about 7% |
+| Mobile-specific layout | 10% | about $0.7k | about 2% |
 
-## Data & Analytical Approach
+The payment fix leads on traffic (96% test power in 8 weeks) and on value per dev-week. The second slot depends on capacity: payment plus guest checkout fits a 6-week budget only about 13% of the time, but at 8 dev-weeks the pair is worth about $25.9k against about $19.8k for the payment test alone. Effort estimates and the effect sizes for guest checkout, express checkout and the mobile fix are judgement-based priors, explicitly labeled as such, and are stress-tested with tornado, rank-correlation and break-even analysis.
 
-* **Dataset:** GA4 e-commerce event logs covering `326,084` total sessions, `14,814` add-to-cart sessions, `10,829` sessions reaching `add_shipping_info`, `6,637` reaching `add_payment_info`, and `4,727` completed purchases (`$354.5k` total revenue).
-* **Unit of Analysis:** Individual session (`user_pseudo_id` + `ga_session_id`), with `New` visitors defined as `ga_session_number = 1`.
-* **Data Modeling (dbt + BigQuery):**
-  * **Aggregate Friction Mart (`mart_product__friction_segments`):** Funnel counts, drop-off rates, and revenue per session sliced by device, operating system, traffic medium, and visitor type.
-  * **Session-Level Diagnostic Marts (`mart_checkout__shipping_to_payment_sessions` & `mart_checkout__payment_to_purchase_sessions`):** Granular session tables capturing step timestamps, dwell time, repeat event counts, cart removals, promo usage, and post-abandonment recovery windows.
-* **Statistical & Decision Modeling (`D_sensitivity_model.py`):**
-  * Two-proportion and chi-square hypothesis tests with 95% confidence intervals, Holm and Benjamini–Hochberg multiple-testing corrections across 15 browser/OS cells, 14-day recovery tracking, and rule-based bot flagging.
-  * 20,000-draw Monte Carlo decision model scoring candidates on gross revenue lift (net of recovery discount), 56-day A/B test statistical power, probability the lever works (`p_real`), and dev-week budget feasibility, paired with tornado, Spearman rank-correlation, and break-even sensitivity checks.
+----
 
----
+## Part 2: Dashboards (Monitoring and Follow-up)
 
-## Detailed Findings
+| Page | Question | Takeaway |
+|---|---|---|
+| 1. Product health | Is the product healthy? | Most visitors are new and visit once; conversion is about 1.3 to 1.4% on every device; automated traffic is only 0.65% of all sessions. |
+| 2. Funnel and journey | Where do users fall out? | New visitors lose most ground before the info page (27% reach it vs 45% of returning); the stalls are real shoppers who rarely return (4.7% of new visitors reach the info page within 24 hours). |
+| 3. Return and behavior | Who comes back, and what do buyers do? | About 4% of new users return the following week; about half of new buyers purchase in their first session; reaching the basket on a first visit goes with a 4.6% chance of buying later vs 0.5%. |
 
-### 1. Baseline Funnel Segmentation (`New` vs. `Returning`)
-
-| Segment | Share of Sessions | Revenue / Session | `Shipping → Payment` (Raw) | `Payment → Purchase` |
-| :--- | :---: | :---: | :---: | :---: |
-| **New** | `77%` | `$0.46` | `43.8%` | `68.0%` |
-| **Returning** | `23%` | `$3.20` | `80.8%` | `73.2%` |
-
-* Returning visitors represent `23%` of total sessions (`$3.20` revenue/session) but generate **`67%` of total revenue**.
-* Across raw totals, the problem appeared heavily concentrated in `New` visitors at the shipping step (`43.4%` desktop vs. `44.3%` mobile), alongside a smaller, consistent drop at payment (`31.5%` New vs. `26.7%` Returning, $p < 0.001$).
+Screenshots: `assets/page1.png`, `page2.png`, `page3.png` [add]
 
 
-### 2. Root-Cause Hypothesis Testing (What Was Ruled Out vs. Retained)
 
-* **Device or Mobile Layout Friction (Ruled Out):** On raw shipping-step conversion, `New` visitors converted at `44.0%` on desktop vs. `45.0%` on mobile ($p = 0.43$); at payment, drop-off was nearly identical (`28.9%` vs. `27.9%`, $p = 0.37$).
-* **International Shipping Penalties (Ruled Out):** US vs. Non-US `New` conversion at shipping was `43.4%` vs. `45.2%` (`-1.8pp`, 95% CI `[-4.3pp, +0.7pp]`, $p = 0.16$), and `81.9%` for both groups among `Returning` visitors.
-* **Browser / OS Specific Anomaly (One Concrete Lead):** Overall browser differences were not statistically significant ($p = 0.16$), but `New + Windows + Chrome` showed a `38.0%` payment drop-off vs. `28.0%` for all other slices ($n = 284$), surviving multiple-testing correction ($\text{Holm-adjusted } p = 0.005$ across 15 tested cells).
-* **Promo-Code Hunting Loop (Refuted):** Only `10.4%` (`New`) and `8.0%` (`Returning`) of payment drop-offs interacted with promo fields (vs. `60.2%` and `58.8%` of purchasers), and `0.0%` navigated back to the cart.
-* **Shipping Cost / Sign-In Wall (Untestable in Current Schema):** `shipping_value` is null across events, and only `9` abandoned sessions ended on the shipping-policy page. Similarly, `user_id` is largely unpopulated to isolate sign-in friction.
+### How Part 2 changed Part 1
 
-### 3. About 57% of the Headline Shipping Drop Was an Artifact of Non-Human Traffic
-
-Sampling raw event timelines for abandoned sessions exposed automated traffic masquerading as `New` checkout users:
-
-* **Identical page sequences** across distinct `user_pseudo_id` values—including a 115-page crawl walking through every product category.
-* **Metronomic pacing** of \~9 seconds per page view (compared to a 20–27 second median with natural variance in completed orders).
-* **Zero `add_to_cart` events** despite triggering checkout steps.
-
-Encoding these signatures into a rule-based bot flag (exact page sequence of $\ge 8$ pages shared across $\ge 2$ users, or $\ge 20$ page views with near-constant inter-event cadence) isolated the distortion:
-
-| Visitor Type | Raw Shipping Sessions | Flagged Non-Human | `Ship → Payment` (Flagged) | `Ship → Payment` (Clean) |
-| :--- | :---: | :---: | :---: | :---: |
-| **New** | `5,974` | `1,962 (32.8%)` | `~0.0–0.5%` | **`65.3%`** |
-| **Returning** | `5,131` | `17 (0.3%)` | `88.0%` *(coincidental)* | **`81.6%`** |
-
-The top 15 repeated sequences accounted for `1,685` sessions (each under a unique `user_pseudo_id`), none of which ever reached payment—splitting into a short `Hats → sign-in → basket` script (`8–11` pages) and a `114–115` page category crawl.
+- **It reproduced the headline independently.** The Page 2 data-trust tile shows new-visitor conversion at the info step going from 43.9% to 65.3% with returning unchanged (81.7% and 81.7%), and payment to purchase matches (67.9% and 73.2%).
+- **It changed one conclusion.** Part 1 recorded the sign-in wall as untestable. The dashboards show stalls at the basket and sign-in pages are real shoppers who rarely return, which adds guest checkout or deferred sign-in as a candidate. It becomes the second-ranked fix and pushes the info-form fix to last.
+- **It supplied the guardrails.** Order value (Page 1), repeat purchase (Page 3) and step timing (Page 2).
+- **It exposed an unreliable definition.** A first funnel using add-to-cart events and the review page produced shares above 100%, so the funnel was rebuilt as a strict sequence from the basket page.
 
 
-### 4. The Corrected Checkout Funnel & Opportunity Sizing
+## Action plan
 
-Removing non-human sessions shrinks the `New` vs. `Returning` shipping gap by **57%** (`37.7pp` down to `16.3pp`) and leaves the **`payment_info` → `purchase`** leg completely untouched by bots:
-
-| Funnel Metric | Before Bot Filtering | After Bot Filtering | Impact |
-| :--- | :---: | :---: | :--- |
-| **`New` Shipping → Payment** | `43.9%` | **`65.3%`** | `+21.4pp` correction |
-| **`Returning` Shipping → Payment** | `81.6%` | **`81.6%`** | Unchanged |
-| **Shipping Gap (`Returning` − `New`)** | `37.7pp` | **`16.3pp`** | **57% of headline gap was bot noise** |
-| **`New` Payment → Purchase** | `68.0%` | **`68.0%`** | Bots never reach payment |
-
-Using segment AOVs (`$68.45` New, `$78.68` Returning) and discounting payment abandoners by \~20% for organic 14-day recovery, the gross recoverable opportunity at `payment_info` → `purchase` (assuming a one-third reduction in drop-off) is **\~\$49k gross (\~\$39k net of recovery)** across `~656` incremental purchases (`~281` New, `~375` Returning), compared to an upper bound of **\~\$15k** (`~222` purchases) for closing half the remaining clean `New` shipping gap.
-
----
-
-## Monte Carlo Prioritization & Sensitivity Analysis (`D_sensitivity_model.py`)
-
-To evaluate candidate bets under uncertainty across 20,000 draws (92-day traffic window, 56-day max test duration, 6.0 dev-week budget), each candidate is discounted by both **statistical detection power** and **evidence probability (`p_real`)**:
-
-| ID | Candidate Fix | `p_real` | Gross Median (if works) | Avg 56d Power | Mean Decision Value | P90 Value | Mean Effort (wks) | Value / Dev-Wk | P(Best Single) |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **P** | **Payment-leg improvement** | `0.65` | `$31,079` | `96.5%` | **`$19,851`** | `$42,167` | `3.00` | **`$6,620`** | **`70.5%`** |
-| **E** | **Returning-visitor express checkout** | `0.40` | `$12,912` | `59.9%` | `$3,798` | `$14,311` | `4.00` | `$950` | `13.6%` |
-| **F** | **New-visitor info-form fix** | `0.60` | `$5,514` | `40.2%` | `$1,662` | `$5,046` | `2.83` | `$588` | `13.3%` |
-| **M** | **Mobile-specific checkout layout** | `0.10` | `$10,263` | `58.3%` | `$756` | `$647` | `2.33` | `$324` | `2.6%` |
+| Priority | Action | Type | Evidence |
+|---|---|---|---|
+| 1 | Filter automated traffic in reporting and block it at the site edge | Data hygiene, no experiment | Strong |
+| 2 | Instrument the payment leg (payment-form vs order-review split, payment method, gateway errors, exit survey) and the sign-in step | Telemetry | High leverage |
+| 3 | Fix or test the payment leg: ship directly if telemetry shows technical declines, browser bugs (for example new users on Windows and Chrome) or missing payment methods; run the sized A/B test if it shows review-screen hesitation | Fix or A/B test | Medium-high (leak proven, cause pending telemetry) |
+| 4 | Test guest checkout or deferred sign-in when capacity allows | A/B test | Medium (stalls are real; cause untested) |
+| 5 | Deprioritize the info-form redesign and the mobile layout | Roadmap governance | Strong |
 
 
-### Key Takeaways From Simulation & Sensitivity
 
-* **`P` (Payment-leg improvement) dominates:** High baseline traffic (`6,811` combined payment sessions) gives `P` **96.5% test power** over 56 days and **\$6,620 per dev-week**—nearly 7× the runner-up (`E` at `$950/wk`). Across the entire P10–P90 break-even grid of `P` vs. `E` effect sizes, **`P` wins 100% of the time** (central EV advantage `+$19,421`).
-* **Portfolio choice depends on dev-week capacity:** At a **6 dev-week budget**, **`P+F`** leads (`$20,796` mean value, `57.8%` budget fit, `69.0%` probability of being the optimal pair), while **`P+E`** (`$20,662` at 6 weeks, only `21.7%` budget fit) overtakes once capacity reaches **7–10 dev-weeks** (`$21,852`–`$23,617`).
-* **Why `F` and `M` underperform:** `F` suffers from low statistical power (`40.2%` over 56 days) on a smaller remaining gap (`16.3pp`), while `M` is penalized by zero empirical device lift (`p_real = 0.10`).
-* **Sensitivity drivers:** The value gap between `P` and `E` is driven primarily by `P`'s true effect size (`r`, Spearman `0.816`, tornado swing `$18.8k`) and `P`'s evidence probability (`p_real`, tornado swing `$13.2k`)—underscoring why instrumenting the payment leg before designing the UI intervention is the highest-leverage next step.
+## Definitions and reconciliation
 
----
+| Term | Definition | Note |
+|---|---|---|
+| Session | `user_pseudo_id` + `ga_session_id` | |
+| New visitor | `ga_session_number = 1` | |
+| Funnel (Part 1) | Event-based: `begin_checkout`, `add_shipping_info`, `add_payment_info`, `purchase` | |
+| Funnel (dashboards) | Strict page sequence from the basket page: basket, info, payment, purchase | Counts differ from Part 1 by design |
+| Automated session | Shared 8+ page sequence across 2+ users, or 20+ page views at near-constant pace | Sessions under 8 page views cannot be flagged, so the share is a lower bound |
+| Total sessions | Part 1: 326,084. Dashboards: about 360,129 raw (357.8k after filtering) | **Open item:** reconcile (I suspect sessions with no page view and purchase de-duplication) |
 
-## Core Recommendations & Action Plan
 
-| Priority | Action | Type | Expected Upside | Evidence | Timeline |
-| :---: | :--- | :--- | :--- | :---: | :---: |
-| **1** | **Filter automated traffic in dbt/BI reporting and block it at the site edge** | Data Hygiene / No Experiment | Corrects every `New`-visitor KPI; prevents chasing a phantom shipping drop. | **Strong** | Immediate |
-| **2** | **Instrument `payment_info` → `purchase` diagnostics & exit feedback before building UI changes** | Telemetry & Research | Unlocks exact failure modes on the `~$39k–$49k` payment prize so engineering ships the right fix (`P`). | **High Leverage** | 1 Sprint |
-| **3** | **Execute payment-leg intervention (`P`), optionally paired with info-form fix (`F`) if budget allows** | Direct Fix or A/B Test | `~$19.9k` expected quarterly decision value (`$39k–$49k` addressable pool); \~8-week test window (`96.5%` power). | **Medium-High** *(leak proven; cause pending telemetry)* | Next Quarter |
-| **4** | **Deprioritize mobile-specific layout (`M`) and hold broad info-form redesign (`F`) until post-bot baseline stabilizes** | Roadmap Governance | Avoids low-power tests (`40.2%` on `F`) and zero-evidence UI bets (`M`). | **Strong** | Ongoing |
+## Repository guide
 
----
+| Path | Contents |
+|---|---|
+| `dbt/` | Staging, bot-flag, and mart models, with tests and exposures (`dbt_dashboard_models.yml`) |
+| `sql/` | Analysis and dashboard queries (`dashboard_page1.sql`, `dashboard_page2.sql`, `dashboard_page3.sql`, `automated_traffic_check.sql`, `signin_stall_checks.sql`, and others) |
+| `python/` | `significance_tests.py`, `decision_model.py` (`D_sensitivity_model.py` in Part 1) |
+| `docs/` | Case study, one-page summary |
+| `screenshots/` | Dashboard pages and the dbt lineage graph |
 
-## Required Instrumentation Before Feature Selection or Experimentation
 
-Because current logs do not distinguish whether abandonment occurs on the **payment-entry screen** or the **final order-review screen**, `payment_type` is `(not set)` across all sessions, and payment gateway decline codes and customer feedback are absent, **we gate specific UI feature selection on capturing four signals first**:
+## How to reproduce
 
-1. **Sub-Step Event Split (`view_payment_form` vs. `view_order_review`):** Separate drop-offs occurring during credential entry from drop-offs on the final summary screen after tax and totals appear.
-2. **Payment Method & Gateway Error Telemetry:** Populate `payment_type` (card, Apple Pay, Google Pay, PayPal) and log client-side validation errors alongside processor decline codes (e.g., expired card, 3DS failure, unsupported payment method).
-3. **Lightweight Checkout Exit Micro-Survey & Support Tagging:** Trigger a single-question prompt on checkout exit (*"What stopped you from completing your order today?"*) and tag checkout-related support tickets and reviews.
-4. **Decision Gate (Direct Fix vs. A/B Experiment):**
-   * If telemetry reveals **technical declines, browser bugs (e.g., `New + Windows + Chrome`), or missing payment methods**, ship the fix directly without an A/B test.
-   * If telemetry reveals **review-screen hesitation or UX trade-offs**, launch the controlled A/B test on the payment leg (`P`) sized from this model.
+1. Build the dbt models (`dbt build`), then the dashboard tables from the SQL files in run order (page 1, page 2, page 3). Replace `your_project.your_dataset` throughout.
+2. Run the validation queries at the end of each file before trusting a chart.
+3. Export the aggregate tables for the Python scripts: `python significance_tests.py ...` and `python decision_model.py`.
+4. Connect Looker Studio to the BigQuery tables and apply the chart settings in each file's mapping comments.
 
----
 
-## Limitations & Analytical Boundaries
+## Limitations
 
-* **Telemetry Blind Spots:** `payment_type`, `shipping_value`, and processor error events are unpopulated in the GA4 sample schema, preventing observational distinction between technical payment failures and final-screen price hesitation.
-* **Judgmental Priors in Monte Carlo:** While session volumes, conversion rates, recovery discounts, and AOVs are measured from cleaned data, `p_real`, effect-size ranges (`r`, `g`), and dev-week effort distributions are explicitly labeled judgmental priors evaluated via sensitivity analysis.
-* **Heuristic Bot Rules:** Sequence-matching and cadence flags catch repeated crawler scripts (`32.8%` of `New` shipping sessions), but single-run or randomized bots may remain in the residual `16.3pp` shipping gap.
-* **Cross-Device Recovery Floor:** 14-day recovery rates (`24.2%` Returning, `14.8%` New) rely on `user_pseudo_id` and therefore represent conservative lower bounds where cross-device completions appear unrecovered.
-* **Session Independence in Hypothesis Tests:** Proportion tests treat sessions as independent observations; because a single user can generate multiple sessions, $p$-values are slightly optimistic and used strictly for directional triage alongside effect sizes and confidence intervals.
+- **Observational data:** segment patterns show where drops concentrate, not why. Only an experiment can establish cause.
+- **Telemetry gaps:** `payment_type`, `shipping_value` and processor error events are empty, so technical payment failures cannot be told apart from price hesitation.
+- **Judgemental priors:** effort estimates and several effect sizes in the decision model are assumptions. Dollar values are scenarios at the sample's traffic, not forecasts.
+- **Heuristic bot rules:** sessions with fewer than 8 page views cannot be flagged, and some bots may remain in the residual gap.
+- **IDs are per browser:** recovery and return rates are lower bounds.
+- **Session independence:** p-values treat sessions as independent, so they are somewhat optimistic.
+- **Thin retention data:** about 13 weeks of data, so later cohort weeks are small.
