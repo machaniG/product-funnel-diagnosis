@@ -2,7 +2,7 @@
 
 > A third of my headline problem was a data artifact. Owning the pipeline from raw events to the decision is what caught it.
 
-**Case study:** [link] · **Dashboards:** [[Looker Studio link](https://datastudio.google.com/s/sNb7TNUgTTk)] · **dbt docs:** [link, add after publishing] · **Data:** `bigquery-public-data.ga4_obfuscated_sample_ecommerce` (Google Merchandise Store, Nov 1, 2020 to Jan 31, 2021)
+**Case studies:** [[Product diagnostic](https://github.com/machaniG/product-funnel-diagnosis/blob/main/product-diagnostic-case_study.md)], [[Decision](https://github.com/machaniG/product-funnel-diagnosis/blob/main/decision-case-study.pdf)] · **Monitoring Dashboards:** [[Looker Studio link](https://datastudio.google.com/s/sNb7TNUgTTk)] · **dbt docs:** [link to be added after publishing] · **Data:** `bigquery-public-data.ga4_obfuscated_sample_ecommerce` (Google Merchandise Store, Nov 1, 2020 to Jan 31, 2021)
 
 **Tools:** BigQuery, dbt, SQL, Python (pandas, scipy, numpy, matplotlib), Looker Studio
 
